@@ -23,7 +23,7 @@
   .drop{border:2px dashed #b9bbe9;border-radius:14px;background:#fff;padding:26px;text-align:center;color:var(--sub);cursor:pointer}
   .drop.over{background:#eef0ff;border-color:var(--main)}
   .drop b{color:var(--ink);font-size:17px}
-  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:14px 0}
+  .bar{position:sticky;top:63px;z-index:9;box-shadow:0 2px 6px rgba(0,0,0,.05);display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:14px 0}
   .bar .grow{flex:1}
   .cd{margin:0 0 14px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
   .cd .meter{height:10px;background:#eceef6;border-radius:6px;overflow:hidden;margin-top:6px}
@@ -43,6 +43,12 @@
   .ctrls label{display:flex;align-items:center;gap:6px}
   .ctrls input[type=range]{width:130px}
   .ctrls input[type=number]{width:58px;font:inherit;padding:3px;border:1px solid var(--line);border-radius:6px}
+  .clip{position:relative}
+  .pop{position:absolute;z-index:20;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.18);padding:10px;display:flex;flex-direction:column;gap:6px;min-width:190px}
+  .pop .t{font-size:13px;color:var(--sub);text-align:center}
+  .pop button{text-align:left}
+  .pop button.cutb{background:var(--danger);color:#fff;border:none;font-weight:bold}
+  button.stopping{background:#23263a;color:#fff;border:none}
   .empty{text-align:center;color:var(--sub);padding:30px}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#23263a;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:.3s;pointer-events:none;z-index:50}
   .toast.show{opacity:1}
@@ -66,9 +72,12 @@
   </div>
 
   <div class="bar">
+    <button id="addBtn">＋ 曲を追加</button>
     <button class="primary" id="playAll">▶ 全部つなげて再生</button>
     <button id="stop">■ 停止</button>
-    <button id="undo" title="Ctrl+Z">↶ 元に戻す</button>
+    <button id="undo" title="Ctrl+Z">↶ 戻る</button>
+    <button id="redo" title="Ctrl+Y">↷ 進む</button>
+    <button id="mergeAll">🔗 全部を1曲につなげる</button>
     <label>曲と曲のあいだ <input type="number" id="gap" min="0" max="10" step="0.5" value="0" style="width:58px"> 秒</label>
     <span class="grow"></span>
     <button class="primary" id="exportOne">💾 1つにつなげて保存</button>
@@ -85,14 +94,15 @@
 
   <details>
     <summary>使い方</summary>
-    ・<b>波形をドラッグ</b>すると範囲を選べます（黄色）。タップだけだとその位置にカーソルが置かれます。<br>
-    ・<b>✂ 選んだ所を消す</b>：黄色の部分をカットします。<b>選んだ所だけ残す</b>：前後を切り落とします。<br>
+    ・<b>切り方</b>：波形の<b>はじめの位置をクリック</b>→<b>おわりの位置をクリック</b>すると、その間が黄色になり「この間を消す／この間だけ残す」を選べます。<br>
+    ・<b>何曲もつなげる</b>：「＋ 曲を追加」で曲を足すと上から順につながります。「全部を1曲につなげる」で1つの曲にまとめることもできます。<br>
+    ・<b>↶ 戻る／↷ 進む</b>：操作を取り消したり、やり直したりできます（Ctrl+Z／Ctrl+Y）。<br>
     ・<b>ここで分ける</b>：カーソル位置で2つの曲に分かれます。<b>▲▼</b>で順番を入れかえると、上から順につながります。<br>
     ・<b>音量</b>は0〜200%。<b>音量そろえる</b>を押すと、曲ごとの大きさのバラつきを自動でそろえます。<br>
     ・<b>フェードイン／アウト</b>：始まりと終わりをなめらかにします（秒）。<br>
     ・<b>保存</b>：「曲ごとに保存」にすると、CDに焼いたときに1曲ずつトラックが分かれます。<br>
     ・<b>CDに焼く</b>：保存したWAVファイルを、Windowsなら「Windows Media Player」、Macなら「ミュージック」アプリで「音楽CD」として書き込みます（ChromebookはCDを焼けません）。<br>
-    ・スペースキーで再生／停止、Ctrl+Zで元に戻す。ファイルはこの端末の中だけで処理され、どこにも送信されません。
+    ・スペースキーで再生／停止。ファイルはこの端末の中だけで処理され、どこにも送信されません。
   </details>
 </main>
 
@@ -105,7 +115,7 @@ let ctx = null;
 function ac(){ if(!ctx) ctx = new (window.AudioContext||window.webkitAudioContext)({sampleRate:SR}); if(ctx.state==='suspended') ctx.resume(); return ctx; }
 
 let clips = [];        // {id,name,buffer,gain,fadeIn,fadeOut,sel:{a,b}|null,cursor}
-let history = [];
+let history = [], future = [];
 let nextId = 1;
 let play = null;       // {nodes, segs:[{id,off,ctxStart,ctxEnd}], end}
 const $ = s => document.querySelector(s);
@@ -115,8 +125,12 @@ const fmt = t => { t=Math.max(0,t); const m=Math.floor(t/60), s=t-m*60; return m
 const fmtMin = t => { const m=Math.floor(t/60), s=Math.floor(t%60); return m+':'+String(s).padStart(2,'0'); };
 function toast(msg){ const el=$('#toast'); el.textContent=msg; el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2500); }
 function busy(on,msg){ $('#busy').textContent=msg||'処理中…'; $('#busy').classList.toggle('show',on); }
-function snapshot(){ history.push(clips.map(c=>({...c, sel:null}))); if(history.length>50) history.shift(); }
-function undo(){ if(!history.length){ toast('これ以上戻せません'); return; } stopAll(); clips=history.pop(); render(); toast('元に戻しました'); }
+const copyState=()=>clips.map(c=>({...c, sel:null, markA:null}));
+function snapshot(){ history.push(copyState()); if(history.length>50) history.shift(); future=[]; updHist(); }
+function undo(){ if(!history.length){ toast('これ以上戻れません'); return; } stopAll(); future.push(copyState()); clips=history.pop(); render(); toast('1つ戻りました'); }
+function redo(){ if(!future.length){ toast('これ以上進めません'); return; } stopAll(); history.push(copyState()); clips=future.pop(); render(); toast('1つ進みました'); }
+function updHist(){ $('#undo').disabled=!history.length; $('#redo').disabled=!future.length;
+  document.querySelectorAll('.hu').forEach(b=>b.disabled=!history.length); document.querySelectorAll('.hr').forEach(b=>b.disabled=!future.length); $('#mergeAll').disabled=clips.length<2; }
 function findClip(id){ return clips.find(c=>c.id===id); }
 
 function toStereo(buf){
@@ -147,7 +161,7 @@ async function addFiles(files){
     try{
       const arr=await f.arrayBuffer();
       const buf=await ac().decodeAudioData(arr);
-      clips.push({id:nextId++, name:f.name.replace(/\.[^.]+$/,''), buffer:toStereo(buf), gain:1, fadeIn:0, fadeOut:0, sel:null, cursor:0});
+      clips.push({id:nextId++, name:f.name.replace(/\.[^.]+$/,''), buffer:toStereo(buf), gain:1, fadeIn:0, fadeOut:0, sel:null, markA:null, cursor:0});
     }catch(e){ toast('「'+f.name+'」は読み込めませんでした'); }
   }
   busy(false); render();
@@ -163,7 +177,7 @@ drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');addFiles(e.data
 function render(){
   const list=$('#list');
   list.innerHTML='';
-  if(!clips.length){ list.innerHTML='<div class="empty">まだ曲がありません。上からファイルを追加してください。</div>'; updateCD(); return; }
+  if(!clips.length){ list.innerHTML='<div class="empty">まだ曲がありません。上からファイルを追加してください。</div>'; updateCD(); updHist(); return; }
   clips.forEach((c,i)=>{
     const el=document.createElement('div'); el.className='clip'; el.dataset.id=c.id;
     el.innerHTML=`
@@ -180,8 +194,11 @@ function render(){
       <div class="selinfo"></div>
       <div class="row">
         <button data-a="play">▶ 再生</button>
-        <button data-a="cut">✂ 選んだ所を消す</button>
-        <button data-a="keep">選んだ所だけ残す</button>
+        <button data-a="stop">■ 停止</button>
+        <button data-a="undo" class="hu">↶ 戻る</button>
+        <button data-a="redo" class="hr">↷ 進む</button>
+        <button data-a="cut">✂ 選んだ間を消す</button>
+        <button data-a="keep">選んだ間だけ残す</button>
         <button data-a="split">ここで分ける</button>
         <button data-a="join" ${i===clips.length-1?'disabled':''}>次の曲とくっつける</button>
       </div>
@@ -203,17 +220,46 @@ function render(){
     list.appendChild(el);
     setupCanvas(c, el.querySelector('canvas'));
   });
-  clips.forEach(drawClip);
-  updateCD();
+  clips.forEach(c=>drawClip(c));
+  updateCD(); updHist();
 }
 
+function closePop(){ document.querySelectorAll('.pop').forEach(p=>p.remove()); }
 function setupCanvas(c, cv){
-  let dragging=false, start=0;
   const tAt=e=>{ const r=cv.getBoundingClientRect(); return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*c.buffer.duration; };
-  cv.onpointerdown=e=>{ cv.setPointerCapture(e.pointerId); dragging=true; start=tAt(e); c.cursor=start; c.sel=null; drawClip(c); };
-  cv.onpointermove=e=>{ if(!dragging) return; const t=tAt(e); if(Math.abs(t-start)>c.buffer.duration*0.003){ c.sel={a:Math.min(start,t),b:Math.max(start,t)}; } drawClip(c); };
-  cv.onpointerup=()=>{ dragging=false; };
+  cv.onpointerdown=e=>{
+    e.preventDefault(); closePop();
+    const t=tAt(e);
+    clips.forEach(o=>{ if(o!==c && (o.markA!=null||o.sel)){ o.markA=null; o.sel=null; drawClip(o); } });
+    if(c.markA==null){            // 1回目：はじめの位置
+      c.markA=t; c.cursor=t; c.sel=null; drawClip(c);
+    }else{                        // 2回目：おわりの位置
+      const a=Math.min(c.markA,t), b=Math.max(c.markA,t); c.markA=null;
+      if(b-a<0.05){ c.cursor=t; c.sel=null; drawClip(c); return; }
+      c.sel={a,b}; drawClip(c); showPop(c, cv, e);
+    }
+  };
 }
+function showPop(c, cv, e){
+  const card=cv.closest('.clip'), r=card.getBoundingClientRect();
+  const p=document.createElement('div'); p.className='pop';
+  p.innerHTML=`<div class="t">${fmt(c.sel.a)} 〜 ${fmt(c.sel.b)}（${fmt(c.sel.b-c.sel.a)}）</div>
+    <button class="cutb" data-p="cut">✂ この間を消す</button>
+    <button data-p="keep">この間だけ残す</button>
+    <button data-p="play">▶ この間を聞いてみる</button>
+    <button data-p="no">やめる</button>`;
+  card.appendChild(p);
+  const x=Math.min(Math.max(8,e.clientX-r.left-95), r.width-p.offsetWidth-8);
+  p.style.left=x+'px'; p.style.top=(cv.offsetTop+cv.offsetHeight-20)+'px';
+  p.querySelectorAll('button').forEach(b=>b.onclick=ev=>{
+    ev.stopPropagation(); const k=b.dataset.p;
+    if(k==='play'){ playClip(c); return; }
+    closePop();
+    if(k==='no'){ stopAll(); c.sel=null; drawClip(c); return; }
+    action(c.id,k);
+  });
+}
+document.addEventListener('pointerdown',e=>{ if(!e.target.closest('.pop')&&e.target.tagName!=='CANVAS') closePop(); });
 
 function peaks(c, w){
   if(c._pk && c._pk.w===w && c._pk.buf===c.buffer) return c._pk.data;
@@ -248,10 +294,13 @@ function drawClip(c, playT){
   // 音割れ注意（100%超え）
   if(c.gain>1){ g.fillStyle='rgba(229,72,77,.08)'; g.fillRect(0,0,W,H*0.025); g.fillRect(0,H*0.975,W,H*0.025); }
   g.fillStyle='#bbb'; g.fillRect(0,mid,W,1);
-  if(!c.sel){ g.fillStyle='#e5484d'; g.fillRect(X(c.cursor)-dpr/2,0,Math.max(1,dpr*1.5),H); }
+  if(c.markA!=null){ g.fillStyle='#ff9f00'; g.fillRect(X(c.markA)-dpr,0,dpr*3,H); g.font=(12*dpr)+'px sans-serif'; g.fillText('はじめ',Math.min(X(c.markA)+4*dpr,W-45*dpr),14*dpr); }
+  else if(!c.sel){ g.fillStyle='#e5484d'; g.fillRect(X(c.cursor)-dpr/2,0,Math.max(1,dpr*1.5),H); }
   if(playT!=null){ g.fillStyle='#23263a'; g.fillRect(X(playT)-dpr,0,dpr*2,H); }
   const info=el.querySelector('.selinfo');
-  info.textContent = c.sel ? `選んだ範囲：${fmt(c.sel.a)} 〜 ${fmt(c.sel.b)}（${fmt(c.sel.b-c.sel.a)}）` : `カーソル：${fmt(c.cursor)}　／　波形をドラッグすると範囲を選べます`;
+  info.textContent = c.markA!=null ? `はじめ：${fmt(c.markA)}　→　おわりの位置をクリックしてください`
+    : c.sel ? `選んだ範囲：${fmt(c.sel.a)} 〜 ${fmt(c.sel.b)}（${fmt(c.sel.b-c.sel.a)}）`
+    : `位置：${fmt(c.cursor)}　／　はじめの位置 → おわりの位置 の順にクリックすると切れます`;
 }
 
 function totalTime(){ const gap=parseFloat($('#gap').value)||0; return clips.reduce((s,c)=>s+c.buffer.duration,0)+gap*Math.max(0,clips.length-1); }
@@ -268,20 +317,24 @@ window.addEventListener('resize',()=>clips.forEach(c=>drawClip(c)));
 function action(id,a){
   const i=clips.findIndex(c=>c.id===id), c=clips[i]; if(!c) return;
   const sp=t=>Math.round(t*SR);
+  if(!['play','stop','undo','redo'].includes(a)) c.markA=null;
   switch(a){
     case 'play': playClip(c); return;
+    case 'stop': stopAll(); return;
+    case 'undo': undo(); return;
+    case 'redo': redo(); return;
     case 'up': snapshot(); [clips[i-1],clips[i]]=[clips[i],clips[i-1]]; break;
     case 'down': snapshot(); [clips[i+1],clips[i]]=[clips[i],clips[i+1]]; break;
     case 'dup': snapshot(); clips.splice(i+1,0,{...c,id:nextId++,name:c.name+'（コピー）',sel:null,_pk:null}); break;
     case 'del': if(!confirm('「'+c.name+'」をリストから削除しますか？')) return; snapshot(); clips.splice(i,1); break;
     case 'cut':
-      if(!c.sel){ toast('先に波形をドラッグして範囲を選んでください'); return; }
+      if(!c.sel){ toast('波形の「はじめ」と「おわり」を順にクリックしてください'); return; }
       if(c.sel.b-c.sel.a>=c.buffer.duration-0.01){ toast('全部は消せません（「削除」を使ってください）'); return; }
       snapshot(); stopAll();
       c.buffer=concat(slice(c.buffer,0,sp(c.sel.a)), slice(c.buffer,sp(c.sel.b),c.buffer.length));
       c.cursor=c.sel.a; c.sel=null; break;
     case 'keep':
-      if(!c.sel){ toast('先に波形をドラッグして範囲を選んでください'); return; }
+      if(!c.sel){ toast('波形の「はじめ」と「おわり」を順にクリックしてください'); return; }
       snapshot(); stopAll();
       c.buffer=slice(c.buffer,sp(c.sel.a),sp(c.sel.b)); c.cursor=0; c.sel=null; break;
     case 'split': {
@@ -324,21 +377,31 @@ function schedule(c, clip, when, off=0, len=null){
 function stopAll(){
   if(play){ play.nodes.forEach(n=>{try{n.stop()}catch(e){}}); const ids=play.segs.map(s=>s.id); play=null; ids.forEach(id=>{const c=findClip(id); if(c) drawClip(c);}); }
   document.querySelectorAll('.clip.playing').forEach(e=>e.classList.remove('playing'));
+  playUI();
+}
+function playUI(){
+  const all=play&&!play.single;
+  const pa=$('#playAll'); pa.textContent=all?'■ 停止':'▶ 全部つなげて再生'; pa.classList.toggle('stopping',all);
+  document.querySelectorAll('.clip').forEach(el=>{
+    const b=el.querySelector('[data-a=play]'); if(!b) return;
+    const on=play&&play.single==el.dataset.id;
+    b.textContent=on?'♪ 再生中':'▶ 再生';
+  });
 }
 function playClip(c){
   stopAll(); const x=ac(), now=x.currentTime+0.05;
   let off=c.sel?c.sel.a:c.cursor, len=c.sel?c.sel.b-c.sel.a:null;
   if(!c.sel && off>=c.buffer.duration-0.05) off=0;
   const dur=len!=null?len:c.buffer.duration-off;
-  play={nodes:[schedule(x,c,now,off,len)], segs:[{id:c.id,off,ctxStart:now,ctxEnd:now+dur}], end:now+dur};
-  tick();
+  play={single:c.id, nodes:[schedule(x,c,now,off,len)], segs:[{id:c.id,off,ctxStart:now,ctxEnd:now+dur}], end:now+dur};
+  playUI(); tick();
 }
 function playAll(){
   if(!clips.length) return;
   stopAll(); const x=ac(), gap=parseFloat($('#gap').value)||0; let t=x.currentTime+0.05;
   play={nodes:[],segs:[],end:0};
   clips.forEach(c=>{ play.nodes.push(schedule(x,c,t)); play.segs.push({id:c.id,off:0,ctxStart:t,ctxEnd:t+c.buffer.duration}); t+=c.buffer.duration+gap; });
-  play.end=t; tick();
+  play.end=t; playUI(); tick();
 }
 function tick(){
   if(!play) return;
@@ -354,12 +417,26 @@ function tick(){
   if(now>play.end){ stopAll(); return; }
   requestAnimationFrame(tick);
 }
-$('#playAll').onclick=playAll;
+$('#playAll').onclick=()=>{ (play&&!play.single)?stopAll():playAll(); };
+$('#addBtn').onclick=()=>fileIn.click();
+$('#redo').onclick=redo;
+$('#mergeAll').onclick=()=>{
+  if(clips.length<2) return;
+  const gap=parseFloat($('#gap').value)||0;
+  if(!confirm(clips.length+'曲を、上から順に1つの曲にまとめますか？'+(gap?'（曲間 '+gap+'秒 も入れます）':''))) return;
+  snapshot(); stopAll(); busy(true,'つなげています…');
+  render1(clips,gap,false).then(out=>{
+    clips=[{id:nextId++,name:'つなげた曲',buffer:out,gain:1,fadeIn:0,fadeOut:0,sel:null,cursor:0}];
+    busy(false); render(); toast('1曲にまとめました');
+  });
+};
 $('#stop').onclick=stopAll;
 $('#undo').onclick=undo;
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,textarea')) return;
-  if((e.ctrlKey||e.metaKey)&&e.key==='z'){ e.preventDefault(); undo(); }
+  if((e.ctrlKey||e.metaKey)&&(e.key==='y'||(e.shiftKey&&e.key.toLowerCase()==='z'))){ e.preventDefault(); redo(); }
+  else if((e.ctrlKey||e.metaKey)&&e.key==='z'){ e.preventDefault(); undo(); }
+  else if(e.key==='Escape'){ closePop(); clips.forEach(c=>{ if(c.markA!=null||c.sel){ c.markA=null; c.sel=null; drawClip(c); } }); }
   else if(e.code==='Space'){ e.preventDefault(); play?stopAll():playAll(); }
 });
 
@@ -380,9 +457,9 @@ function wav(buf){
 }
 // CDは1/75秒（588サンプル）単位なので、長さをそろえる
 const cdLen = n => Math.ceil(n/588)*588;
-async function render1(list, gap){
+async function render1(list, gap, forCD=true){
   let total=0; list.forEach((c,i)=>{ total+=c.buffer.length+(i<list.length-1?Math.round(gap*SR):0); });
-  const off=new OfflineAudioContext(2, cdLen(Math.max(total,SR*4)), SR); // CDの1トラックは最低4秒
+  const off=new OfflineAudioContext(2, forCD?cdLen(Math.max(total,SR*4)):Math.max(1,total), SR); // CDの1トラックは最低4秒
   let t=0; list.forEach(c=>{ schedule(off,c,t); t+=c.buffer.duration+gap; });
   return await off.startRendering();
 }
@@ -411,6 +488,7 @@ $('#exportEach').onclick=async()=>{
   }
   busy(false); toast(clips.length+'曲を保存しました（番号順にCDへ入れてください）');
 };
+updHist();
 </script>
 </body>
 </html>
